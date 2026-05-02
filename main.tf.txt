@@ -1,0 +1,196 @@
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+# ── Providers ──
+provider "aws" {
+  alias  = "mumbai"
+  region = "ap-south-1"
+}
+
+provider "aws" {
+  alias  = "useast"
+  region = "us-east-1"
+}
+
+# ── Nginx install script ──
+locals {
+  nginx_userdata = <<-EOF
+    #!/bin/bash
+    apt update -y
+    apt install -y nginx
+    systemctl start nginx
+    systemctl enable nginx
+    echo "<h1>Nginx installed by Terraform on $(hostname)</h1>" > /var/www/html/index.html
+  EOF
+}
+
+# ──────────────────────────────────────
+# AMIs
+# ──────────────────────────────────────
+data "aws_ami" "ubuntu_mumbai" {
+  provider    = aws.mumbai
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+data "aws_ami" "ubuntu_useast" {
+  provider    = aws.useast
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
+# ──────────────────────────────────────
+# Security Groups
+# ──────────────────────────────────────
+resource "aws_security_group" "sg_mumbai" {
+  provider    = aws.mumbai
+  name        = "nginx-sg-mumbai"
+  description = "Allow SSH and HTTP"
+
+  ingress {
+    description = "SSH"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "HTTP"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "nginx-sg-mumbai"
+  }
+}
+
+resource "aws_security_group" "sg_useast" {
+  provider    = aws.useast
+  name        = "nginx-sg-useast"
+  description = "Allow SSH and HTTP"
+
+  ingress {
+    description = "SSH"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "HTTP"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "nginx-sg-useast"
+  }
+}
+
+# ──────────────────────────────────────
+# EC2 - Mumbai
+# ──────────────────────────────────────
+resource "aws_instance" "nginx_mumbai" {
+  provider                    = aws.mumbai
+  ami                         = data.aws_ami.ubuntu_mumbai.id
+  instance_type               = "t2.micro"
+  key_name                    = "mumbai-key"
+  vpc_security_group_ids      = [aws_security_group.sg_mumbai.id]
+  associate_public_ip_address = true
+  user_data                   = local.nginx_userdata
+
+  tags = {
+    Name   = "nginx-mumbai"
+    Region = "ap-south-1"
+    Owner  = "Anton"
+  }
+}
+
+# ──────────────────────────────────────
+# EC2 - US East
+# ──────────────────────────────────────
+resource "aws_instance" "nginx_useast" {
+  provider                    = aws.useast
+  ami                         = data.aws_ami.ubuntu_useast.id
+  instance_type               = "t2.micro"
+  key_name                    = "useast-key"
+  vpc_security_group_ids      = [aws_security_group.sg_useast.id]
+  associate_public_ip_address = true
+  user_data                   = local.nginx_userdata
+
+  tags = {
+    Name   = "nginx-useast"
+    Region = "us-east-1"
+    Owner  = "Anton"
+  }
+}
+
+# ──────────────────────────────────────
+# Outputs
+# ──────────────────────────────────────
+output "mumbai_public_ip" {
+  description = "Mumbai EC2 Public IP"
+  value       = aws_instance.nginx_mumbai.public_ip
+}
+
+output "mumbai_nginx_url" {
+  description = "Mumbai Nginx URL"
+  value       = "http://${aws_instance.nginx_mumbai.public_ip}"
+}
+
+output "useast_public_ip" {
+  description = "US East EC2 Public IP"
+  value       = aws_instance.nginx_useast.public_ip
+}
+
+output "useast_nginx_url" {
+  description = "US East Nginx URL"
+  value       = "http://${aws_instance.nginx_useast.public_ip}"
+}
